@@ -43,7 +43,7 @@ if [ "${1:-}" = "--agent" ]; then
   feed="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-feed"
   [ -x "$feed" ] || feed=$(command -v agent-feed) || { echo "rex-side: agent-feed not found." >&2; exit 2; }
   # The pane gets Rex's login environment, not ours, so pass the settings through.
-  cmd=(env "AGENT_FEED_LINGER=${AGENT_FEED_LINGER:-120}" "AGENT_FEED_IDLE=${AGENT_FEED_IDLE:-1800}" "$feed" "$agent_file" "$label")
+  cmd=(env "AGENT_FEED_LINGER=${AGENT_FEED_LINGER:-5}" "AGENT_FEED_IDLE=${AGENT_FEED_IDLE:-1800}" "$feed" "$agent_file" "$label")
 else
   if [ "${1:-}" = "--keep" ]; then keep=(--keep-open); shift; fi
   label=${1:?usage: rex-side [--keep] LABEL -- COMMAND...}

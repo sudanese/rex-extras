@@ -47,7 +47,7 @@ The first side pane splits the main pane at 20%. Each later pane splits the tall
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `AGENT_FEED_LINGER` | `120` | Seconds an agent pane stays open after the agent finishes. If the agent starts again in that time, the pane follows it. |
+| `AGENT_FEED_LINGER` | `5` | Seconds an agent pane stays open after the agent finishes, so it closes soon after the agent leaves Claude's agent list. If the agent starts again in that time, the pane follows it. |
 | `AGENT_FEED_IDLE` | `1800` | Seconds without log activity before the pane gives up, for an agent that was stopped or hit an error |
 | `REX_SIDE_MAIN` | `$REX_BLOCK` | The pane the column sits beside |
 

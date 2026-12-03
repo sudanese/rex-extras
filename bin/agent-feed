@@ -12,7 +12,7 @@
 # pane shows a spinner while the agent works.
 #
 # When the agent finishes, it marks the feed done and lingers for
-# AGENT_FEED_LINGER seconds (default 120). If the agent starts again during
+# AGENT_FEED_LINGER seconds (default 5). If the agent starts again during
 # that time (a parent message can wake it), the feed carries on. If the log
 # does not grow for AGENT_FEED_IDLE seconds (default 1800), it gives up.
 #
@@ -23,7 +23,7 @@ set -u
 
 file=${1:?usage: agent-feed LOG_FILE [LABEL]}
 label=$(printf '%s' "${2:-$(basename "$file")}" | tr -d '\000-\037\177')
-linger=${AGENT_FEED_LINGER:-120}
+linger=${AGENT_FEED_LINGER:-5}
 idle_limit=${AGENT_FEED_IDLE:-1800}
 
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
