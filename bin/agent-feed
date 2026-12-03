@@ -1,0 +1,145 @@
+#!/bin/bash
+# agent-feed: follow a Claude Code subagent's log as a short, readable feed.
+#
+# Usage: agent-feed LOG_FILE [LABEL]
+#   LOG_FILE  the subagent's JSONL log, for example the output_file path the
+#             Agent tool returns (a symlink to subagents/agent-<id>.jsonl).
+#   LABEL     the name shown on the pane and in Rex's status (default: file name).
+#
+# It prints one line per tool call, the agent's own text, and tool errors.
+# Control characters are stripped, so log text cannot drive the terminal.
+# It reports state to Rex with the Program Status Protocol (OSC 7501), so the
+# pane shows a spinner while the agent works.
+#
+# When the agent finishes, it marks the feed done and lingers for
+# AGENT_FEED_LINGER seconds (default 120). If the agent starts again during
+# that time (a parent message can wake it), the feed carries on. If the log
+# does not grow for AGENT_FEED_IDLE seconds (default 1800), it gives up.
+#
+# It polls the file once a second and reads only whole lines, so it starts no
+# background process that could outlive it.
+
+set -u
+
+file=${1:?usage: agent-feed LOG_FILE [LABEL]}
+label=$(printf '%s' "${2:-$(basename "$file")}" | tr -d '\000-\037\177')
+linger=${AGENT_FEED_LINGER:-120}
+idle_limit=${AGENT_FEED_IDLE:-1800}
+
+b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+# shellcheck disable=SC1003  # ESC \ ends the OSC string; it is not a quote escape
+status() { printf '\033]7501;state=%s:app=agent:title=%s\033\\' "$1" "$(b64 "$label")"; }
+width() { local c; c=$(tput cols 2>/dev/null) || c=40; [ "$c" -gt 10 ] 2>/dev/null || c=40; echo "$c"; }
+lines() { wc -l < "$file" | tr -d ' '; }
+
+# Each log line becomes one "KIND|message" line: T tool call, S agent text,
+# E tool error, D end of the agent's turn. A line that is not JSON is skipped.
+# shellcheck disable=SC2016  # jq program, not shell
+filter='
+def short: tostring | gsub("[\\s\\x{00}-\\x{1f}\\x{7f}-\\x{9f}]+"; " ") | .[0:$max];
+def summary($n; $i):
+  if ($i | type) != "object" then ($i | tostring)
+  elif $n == "Bash" then ($i.description // $i.command // "")
+  elif ($n | test("^(Read|Edit|Write|NotebookEdit)$")) then (($i.file_path // "") | split("/") | last)
+  elif $n == "Grep" or $n == "Glob" then ($i.pattern // "")
+  elif $n == "Agent" then ($i.description // "")
+  elif $n == "WebFetch" then ($i.url // "")
+  elif $n == "WebSearch" then ($i.query // "")
+  else ([$i[] | select(type == "string")] | first // "")
+  end;
+fromjson? |
+if .type == "assistant" then
+  ((.message.content // [])[]? | select(type == "object") |
+     if .type == "tool_use" and .name == "SubagentHandback" then "T|< report: \(summary(.name; .input) | short)"
+     elif .type == "tool_use" then "T|> \(.name): \(summary(.name; .input) | short)"
+     elif .type == "text" and ((.text // "") | length) > 0 then "S|\(.text | short)"
+     else empty end),
+  # The final message can be logged as a thinking line and then a text line,
+  # both marked end_turn. End on the text line, so the report is not lost.
+  (if .message.stop_reason == "end_turn" and any((.message.content // [])[]?; type == "object" and .type == "text")
+   then "D|" else empty end)
+elif .type == "user" then
+  (if .toolEndsTurn == true then "D|" else empty end),
+  ((.message.content // [])[]? | select(type == "object" and .type == "tool_result" and .is_error == true) |
+     "E|x \(.content | if type == "array" then (map(.text? // "") | join(" ")) else tostring end | short)")
+else empty end
+'
+
+# Read the log lines added since the last read. Sets chunk to the text to
+# print, shown to its line count, and finished=1 when the agent's turn ended.
+seen=0
+read_new() {
+  local total out line kind msg
+  shown=0
+  chunk=""
+  total=$(lines)
+  [ "$total" -gt "$seen" ] || return 1
+  out=$(sed -n "$((seen + 1)),${total}p" "$file" | jq -R -r --argjson max "$(( $(width) * 2 ))" "$filter" 2>/dev/null)
+  seen=$total
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    kind=${line%%|*}
+    msg=${line#*|}
+    case $kind in
+      T) chunk+="$msg"$'\n'; shown=$((shown + 1)) ;;
+      S) chunk+="  \"$msg\""$'\n'; shown=$((shown + 1)) ;;
+      E) chunk+="  $msg"$'\n'; shown=$((shown + 1)) ;;
+      D) finished=1 ;;
+    esac
+  done <<< "$out"
+  return 0
+}
+
+printf '\033]0;%s\007' "$label"
+echo "== $label =="
+status working
+
+i=0
+while [ ! -e "$file" ]; do
+  i=$((i + 1))
+  [ "$i" -gt 60 ] && { echo "No log at $file after 60 s."; status error; exit 1; }
+  sleep 1
+done
+
+start=$(date +%s)
+while :; do
+  # Follow the agent until its turn ends, or the log stops growing.
+  finished=0
+  last=$(date +%s)
+  while :; do
+    read_new && { last=$(date +%s); printf '%s' "$chunk"; }
+    [ "$finished" -eq 1 ] && break
+    if [ $(( $(date +%s) - last )) -ge "$idle_limit" ]; then
+      if [ "$idle_limit" -ge 60 ]; then idle="$(( idle_limit / 60 )) min"; else idle="$idle_limit s"; fi
+      echo "== no activity for $idle; stopped watching =="
+      status error
+      sleep "$linger"
+      exit 1
+    fi
+    sleep 1
+  done
+
+  echo "== done ($(( ($(date +%s) - start) / 60 )) min watched) =="
+  status "done"
+
+  # Linger. A final text line or a new turn can still arrive.
+  resumed=0
+  end=$(( $(date +%s) + linger ))
+  while [ "$(date +%s)" -lt "$end" ]; do
+    sleep 1
+    finished=0
+    read_new || continue
+    [ "$shown" -gt 0 ] || continue
+    if [ "$finished" -eq 1 ]; then
+      printf '%s' "$chunk"
+      end=$(( $(date +%s) + linger ))   # more output, turn still over
+    else
+      resumed=1
+      break
+    fi
+  done
+  [ "$resumed" -eq 1 ] || exit 0
+  echo "== resumed =="
+  status working
+  printf '%s' "$chunk"
+done

@@ -1,0 +1,94 @@
+#!/bin/bash
+# rex-side: open a pane in the right-hand side column beside the main pane.
+#
+# The main pane keeps 80% of the width. The first side pane takes the right
+# 20%. Each later side pane splits the tallest pane in that column, so the
+# column stays a stack of panes of near-equal height.
+#
+# Usage:
+#   rex-side [--keep] LABEL -- COMMAND [ARGS...]   run a command in a side pane
+#   rex-side --agent LOG_FILE|AGENT_ID LABEL        follow a subagent's log
+#
+#   --keep  keep the pane open after the command exits (test runs, CI watches)
+#
+# Prints the new pane's block ID. Close a pane with: rex block close BLOCK
+# The main pane is $REX_SIDE_MAIN, or else $REX_BLOCK.
+
+set -uo pipefail
+
+main=${REX_SIDE_MAIN:-${REX_BLOCK:-}}
+[ -n "$main" ] || { echo "rex-side: REX_BLOCK is not set; run this inside Rex." >&2; exit 2; }
+
+keep=()
+agent_file=""
+if [ "${1:-}" = "--agent" ]; then
+  agent_file=${2:?usage: rex-side --agent LOG_FILE|AGENT_ID LABEL}
+  label=${3:?usage: rex-side --agent LOG_FILE|AGENT_ID LABEL}
+  # Not a file and no slash: an agent ID. Find that subagent's log in the Claude projects dir.
+  if [ ! -f "$agent_file" ] && [ "${agent_file#*/}" = "$agent_file" ]; then
+    shopt -s nullglob
+    found=("$HOME"/.claude/projects/*/"${CLAUDE_CODE_SESSION_ID:-*}"/subagents/agent-"$agent_file".jsonl)
+    shopt -u nullglob
+    if [ "${#found[@]}" -eq 0 ]; then
+      # Not written yet. Put it beside this session's transcript; agent-feed waits for it.
+      shopt -s nullglob
+      transcript=("$HOME"/.claude/projects/*/"${CLAUDE_CODE_SESSION_ID:-none}".jsonl)
+      shopt -u nullglob
+      [ "${#transcript[@]}" -gt 0 ] || { echo "rex-side: no log found for agent $agent_file; pass the log path instead." >&2; exit 2; }
+      found=("${transcript[0]%.jsonl}/subagents/agent-$agent_file.jsonl")
+    fi
+    agent_file=${found[0]}
+  fi
+  # agent-feed sits beside this script, or else on PATH.
+  feed="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-feed"
+  [ -x "$feed" ] || feed=$(command -v agent-feed) || { echo "rex-side: agent-feed not found." >&2; exit 2; }
+  # The pane gets Rex's login environment, not ours, so pass the settings through.
+  cmd=(env "AGENT_FEED_LINGER=${AGENT_FEED_LINGER:-120}" "AGENT_FEED_IDLE=${AGENT_FEED_IDLE:-1800}" "$feed" "$agent_file" "$label")
+else
+  if [ "${1:-}" = "--keep" ]; then keep=(--keep-open); shift; fi
+  label=${1:?usage: rex-side [--keep] LABEL -- COMMAND...}
+  shift
+  [ "${1:-}" = "--" ] && shift
+  [ "$#" -gt 0 ] || { echo "rex-side: no command given." >&2; exit 2; }
+  cmd=("$@")
+fi
+
+# Claude often runs commands in parallel. Hold a lock from reading the layout
+# to the split, so two calls cannot both split the main pane. A lock older
+# than about 10 s is left over from a killed run, so take it over.
+lock="${TMPDIR:-/tmp}/rex-side-$(id -u).lock"
+i=0
+until mkdir "$lock" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 100 ]; then rmdir "$lock" 2>/dev/null; i=0; fi
+  sleep 0.1
+done
+trap 'rmdir "$lock" 2>/dev/null' EXIT
+
+# Every tiled pane in the main pane's window, with its rect [x, y, w, h].
+panes=$(rex session inspect "$main" --json | jq -c --arg m "$main" '
+  [.windows[] | select(any(.layers[]?.blocks[]?; .block_id == $m)) |
+   .layers[]? | select(.kind == "tiled") | .layout |
+   .. | objects | select(has("block_id") and has("rect")) | {id: .block_id, r: .rect}]
+') || { echo "rex-side: could not read the Rex layout." >&2; exit 1; }
+
+# Side panes start at or right of the main pane's right edge, beside it
+# (their height overlaps the main pane's).
+anchor=$(printf '%s' "$panes" | jq -r --arg m "$main" '
+  (map(select(.id == $m))[0].r) as $mr |
+  if $mr == null then "" else
+    [ .[] | select(.id != $m
+                   and .r[0] >= ($mr[0] + $mr[2] - 0.001)
+                   and .r[1] < ($mr[1] + $mr[3]) and (.r[1] + .r[3]) > $mr[1]) ] |
+    if length == 0 then "" else (max_by(.r[3]) | .id) end
+  end
+')
+
+if [ -z "$anchor" ]; then
+  args=(-b "$main" --split=right --ratio 20)
+else
+  args=(-b "$anchor" --split=below --ratio 50)
+fi
+
+rex split "${args[@]}" --focus=false --label "$label" ${keep[@]+"${keep[@]}"} -c "$PWD" --json -- "${cmd[@]}" \
+  | jq -r '.block_ids[0] // empty'
