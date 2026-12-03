@@ -4,6 +4,8 @@ Unofficial extras for the [Rex](https://www.superlogical.com/rex/docs/what-is-re
 
 Not affiliated with or endorsed by Superlogical.
 
+![Three Claude Code subagents open panes in a right-hand side column in Rex, show their tool calls live, and close one after another as they finish](docs/media/side-panes-demo.gif)
+
 ## Tools
 
 | Tool | What it does | Docs |

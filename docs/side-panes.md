@@ -2,6 +2,8 @@
 
 Tools: `rex-side`, `agent-feed`
 
+![Three Claude Code subagents open panes in a right-hand side column in Rex, show their tool calls live, and close one after another as they finish](media/side-panes-demo.gif)
+
 The main Claude pane keeps 80% of the width. Each subagent gets its own pane in a right 20% column, stacked under the one before. A pane shows one line per tool call the agent makes, the agent's own text, and its tool errors. When the agent finishes, the pane shows `done`, waits a little, and closes.
 
 The same column works for anything you want to watch while you keep chatting: test runs, CI watches, dev servers.
