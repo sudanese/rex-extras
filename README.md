@@ -10,7 +10,22 @@ Not affiliated with or endorsed by Superlogical.
 
 | Tool | What it does | Docs |
 |------|--------------|------|
-| Side panes (`rex-side`, `agent-feed`) | Watch Claude Code's subagents, test runs and dev servers live in a right-hand 20% column while you keep chatting | [docs/side-panes.md](docs/side-panes.md) |
+| Side panes (`rex-side`, `agent-feed`) | Watch Claude Code's subagents, test runs, CI checks and dev servers live in a right-hand 20% column, stacked automatically, while you keep chatting | [docs/side-panes.md](docs/side-panes.md) |
+
+## Built on Rex
+
+Rex made this easy. Everything here goes through Rex's own control API, using the `rex` CLI. There is no screen scraping and no patching of the app.
+
+| Rex feature | What these tools use it for |
+|-------------|-----------------------------|
+| `REX_BLOCK` | Each pane knows its own ID, so the column opens beside the pane Claude runs in |
+| `rex session inspect --json` | Reads the window layout to find the side column |
+| `rex split` with `--ratio` and `--focus=false` | Opens each pane at 20%, or stacked below the last, without taking focus from your chat |
+| Program Status Protocol | Shows a spinner while an agent works and a done mark after |
+| `rex capture`, `rex block close` | Reads a pane's output and closes it |
+| `rex skill setup` | Teaches Claude Code how to drive Rex |
+
+Run `rex api list` to see every method the control API offers.
 
 ## Install
 

@@ -34,6 +34,9 @@ rex-side "lint" -- npm run lint
 
 # Keep the pane open after the command exits, so the result stays on screen.
 rex-side --keep "tests" -- npm test
+
+# Watch a pull request's CI checks until they finish.
+rex-side --keep "CI" -- gh pr checks --watch
 ```
 
 `rex-side` prints the new pane's block ID. Read a pane with `rex capture -b <block> --trim` and close it with `rex block close <block>`.
